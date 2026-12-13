@@ -1,106 +1,103 @@
-# Task API
+# ⚡ BuckPilot
 
-[![CI/CD Pipeline](https://github.com/vamsimeenan/Task-api-cicd/actions/workflows/ci.yml/badge.svg)](https://github.com/vamsimeenan/Task-api-cicd/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.11-blue)
-![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
-![Docker](https://img.shields.io/badge/docker-ready-2496ED)
+**An LLM agent that designs buck converters, checks them in ngspice and revises them from simulation feedback.**
 
-A Flask REST API for managing tasks, with input validation, automated tests (pytest, 100% coverage), and a GitHub Actions CI/CD pipeline that lints, tests, and builds a Docker image on every push.
+A language model can suggest component values, but it cannot know whether the circuit works. BuckPilot simulates every suggestion, measures the waveforms and feeds the failures back until the specs pass or the attempts run out.
+
+```mermaid
+flowchart LR
+    A[Spec] --> B[Propose L, C, duty, frequency]
+    B --> C[Simulate in ngspice]
+    C --> D[Measure]
+    D --> E{All specs met?}
+    E -- No --> B
+    E -- Yes --> F[Design + netlist]
+```
 
 ## Features
 
-- RESTful CRUD endpoints for tasks
-- Input validation with clear JSON error responses
-- In-memory store, kept separate from routes for easy swapping with a database
-- 100% test coverage enforced in CI
-- Linting with flake8
-- Dockerized for consistent deployment
-- Automated pipeline: lint, test, build, publish
+- Two designers: an LLM agent and a rule-based baseline
+- Plain-English specs, for example *"12 V to 3.3 V at 2 A, inductor under 22 uH"*
+- Standard E12 inductor and capacitor values
+- Optional limits on inductance, capacitance and switching frequency
+- Streamlit app with attempt history, waveforms and netlist download
+- Benchmark over 18 specs with CSV output
 
-## Tech Stack
+## Pass criteria
 
-Python, Flask, pytest, pytest-cov, flake8, Docker, GitHub Actions
+| Measurement | Requirement |
+|---|---|
+| Average output voltage | within ±1% of target |
+| Output ripple | at or below the spec (50 mV in the benchmark) |
+| Inductor current ripple | at most 40% of load current |
+| Efficiency (simplified model) | at least 80% |
+| Steady state | output has settled |
 
-## Project Structure
+## Results
 
-```
-task-api-cicd/
-├── app/
-│   ├── __init__.py      # App factory
-│   ├── routes.py        # API endpoints
-│   ├── store.py         # Task storage layer
-│   └── validators.py    # Input validation
-├── tests/
-│   ├── conftest.py      # Shared fixtures
-│   ├── test_api.py      # Endpoint tests
-│   ├── test_store.py    # Storage tests
-│   └── test_validators.py
-├── .github/workflows/ci.yml   # CI/CD pipeline
-├── Dockerfile
-├── Makefile
-├── run.py               # App entry point
-└── requirements.txt
-```
+18 specs: 9, 12 and 24 V in; 3.3 and 5 V out; 0.5, 1 and 2 A load.
 
-## Getting Started
+| Rule baseline | One-shot | Feedback loop (max 8) | Avg. attempts when passing |
+|---|---|---|---|
+| Standard | 0/18 | 18/18 | 3.8 |
+| Constrained (L ≤ 22 µH, C ≤ 47 µF, f ≤ 500 kHz) | 0/18 | 12/18 | 3.3 |
 
-### Run locally
+The one-shot baseline is a fixed, rough starting design. **The LLM agent has not been benchmarked yet.**
+
+## Setup (macOS)
 
 ```bash
-git clone https://github.com/vamsimeenan/Task-api-cicd.git
-cd Task-api-cicd
-
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements-dev.txt
-
-python run.py
+brew install ngspice ollama
+git clone https://github.com/vamsimeenan/buckpilot.git
+cd buckpilot
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
 ```
 
-### Run with Docker
+For LLM mode, keep `ollama serve` running in one terminal and download the model in another:
 
 ```bash
-docker build -t task-api .
-docker run -p 5000:5000 task-api
+ollama pull qwen2.5:7b
 ```
 
-## API Endpoints
-
-| Method | Endpoint       | Description        |
-|--------|----------------|--------------------|
-| GET    | `/health`      | Health check       |
-| GET    | `/tasks`       | List all tasks     |
-| POST   | `/tasks`       | Create a task      |
-| GET    | `/tasks/<id>`  | Get one task       |
-| PUT    | `/tasks/<id>`  | Update a task      |
-| DELETE | `/tasks/<id>`  | Delete a task      |
-
-### Example
+## Usage
 
 ```bash
-curl -X POST http://localhost:5000/tasks \
-  -H "Content-Type: application/json" \
-  -d '{"title": "Write README"}'
+streamlit run app.py                   # web app
+python bench.py --tuner rule           # standard benchmark, no LLM
+python bench.py --tuner rule --hard    # constrained benchmark
+python bench.py --hard                 # LLM agent
 ```
 
-## Testing
+To use another OpenAI-compatible model, set `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL`.
 
-```bash
-pytest --cov=app --cov-report=term-missing
-flake8 .
-```
+## Project structure
 
-## CI/CD Pipeline
+| File | Purpose |
+|---|---|
+| `sim.py` | Netlist, ngspice run, measurements, pass criteria |
+| `agent.py` | Design loop, LLM and rule tuners, spec parsing |
+| `app.py` | Streamlit interface |
+| `bench.py` | Benchmark |
 
-Every push and pull request to `main` triggers the GitHub Actions workflow in `.github/workflows/ci.yml`:
+## Limitations
 
-1. **Lint**: flake8 checks code style
-2. **Test**: pytest runs the full suite with coverage
-3. **Build**: Docker image is built
-4. **Publish**: image is pushed to GitHub Container Registry (`ghcr.io/vamsimeenan/task-api-cicd`) on `main`
+- Simplified switch, diode and passive models
+- Switching and core losses are not modelled
+- Fixed duty cycle with no feedback controller
+- Designs are simulated only, not verified on hardware
+
+## Roadmap
+
+- Benchmark the LLM agent against the rule baseline
+- Select real parts from a catalogue
+- Add boost and buck-boost topologies
+- Build and measure a hardware prototype
+
+## Acknowledgement
+
+Inspired by *SPICEAssistant* by Nau et al. ([arXiv:2507.10639](https://arxiv.org/abs/2507.10639)). This is an independent, much smaller implementation.
 
 ## Author
 
-**Vamsi Ravuri**
-B.Tech EEE, NIT Andhra Pradesh
-GitHub: [@vamsimeenan](https://github.com/vamsimeenan)
+Vamsi · [github.com/vamsimeenan](https://github.com/vamsimeenan)
